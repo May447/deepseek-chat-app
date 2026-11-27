@@ -49,6 +49,12 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_FILE = 22;
     private static final int REQ_WRITE_STORAGE = 23;
 
+    /**
+     * 固定的本地服务端口。WebView 的存储按 origin 隔离，而 origin 含端口；
+     * 端口一变，上次的会话和 API Key 就都看不见了。
+     */
+    private static final int LOCAL_PORT = 18610;
+
     private static final int COLOR_DARK_BACKGROUND = 0xFF111317;
     private static final int COLOR_LIGHT_BACKGROUND = 0xFFFFFFFF;
 
@@ -103,12 +109,19 @@ public class MainActivity extends Activity {
         assetServer = new AssetServer(getAssets(), "www", downloadStore);
         int port;
         try {
-            port = assetServer.start();
-        } catch (IOException e) {
-            Log.e(TAG, "无法启动内置资源服务", e);
-            Toast.makeText(this, "内置资源服务启动失败", Toast.LENGTH_LONG).show();
-            finish();
-            return;
+            port = assetServer.start(LOCAL_PORT);
+        } catch (IOException fixedPortFailure) {
+            Log.w(TAG, "固定端口 " + LOCAL_PORT + " 不可用，改用随机端口", fixedPortFailure);
+            try {
+                port = assetServer.start(0);
+                Toast.makeText(this, "本地端口被占用，本次启动的数据与之前不互通",
+                        Toast.LENGTH_LONG).show();
+            } catch (IOException randomPortFailure) {
+                Log.e(TAG, "无法启动内置资源服务", randomPortFailure);
+                Toast.makeText(this, "内置资源服务启动失败", Toast.LENGTH_LONG).show();
+                finish();
+                return;
+            }
         }
 
         webView = new WebView(this);

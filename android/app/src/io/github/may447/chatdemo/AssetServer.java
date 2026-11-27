@@ -73,9 +73,14 @@ final class AssetServer {
         this.downloads = downloads;
     }
 
-    /** 在 127.0.0.1 的随机空闲端口上监听，返回实际端口。 */
-    synchronized int start() throws IOException {
-        serverSocket = new ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"));
+    /**
+     * 在 127.0.0.1 上监听并返回端口；port 传 0 表示随机端口。
+     *
+     * <p>WebView 的 localStorage / IndexedDB 按 origin 隔离，而 origin 包含端口。
+     * 每次启动都换端口等于每次都换一个空存储，所以主界面必须固定端口。
+     */
+    synchronized int start(int port) throws IOException {
+        serverSocket = new ServerSocket(port, 64, InetAddress.getByName("127.0.0.1"));
         running = true;
         acceptor = new Thread(new Runnable() {
             @Override
