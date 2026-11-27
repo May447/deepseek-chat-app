@@ -70,6 +70,15 @@ src/
   utils/               Shared utilities
 ```
 
+## Android APK
+
+This repository also ships an Android WebView wrapper that bundles the static site into a signed, offline-installable APK:
+
+- Prebuilt APK: `apk/chat-demo-0.1.4.apk` (SHA256 alongside it)
+- Build script: `android/build-apk.ps1`; prerequisites and design notes are in [android/README.md](android/README.md) (Chinese)
+
+The APK embeds the same `dist/` output and serves it from `http://127.0.0.1`, so IndexedDB, localStorage, and voice input keep working. The API key is stored in the app's WebView storage, just like in a browser.
+
 ## License
 
 [MIT](LICENSE). The build copies the license to `dist/LICENSE`; include it when distributing the app. Third-party dependencies are subject to their own licenses.

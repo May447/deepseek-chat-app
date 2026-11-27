@@ -9,3 +9,5 @@ build/
 .env.*
 !.env.example
 tmp/
+# Android packaging: signing key must never be committed
+android/*.keystore

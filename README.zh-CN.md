@@ -70,6 +70,15 @@ src/
   utils/               通用工具
 ```
 
+## Android 打包
+
+仓库同时提供 Android WebView 外壳，把静态站点打包成可离线安装的 APK：
+
+- 预构建产物：`apk/chat-demo-0.1.4.apk`（同目录附 SHA256）
+- 构建脚本：`android/build-apk.ps1`，依赖与实现说明见 [android/README.md](android/README.md)
+
+APK 内置同一份 `dist/`，通过 `http://127.0.0.1` 本地服务加载，IndexedDB、localStorage 和语音输入都可用；API Key 仍保存在应用内 WebView 存储中。
+
 ## 许可证
 
 [MIT](LICENSE)。构建会将许可证复制到 `dist/LICENSE`，分发时请一并保留；第三方依赖遵循各自的许可证。
