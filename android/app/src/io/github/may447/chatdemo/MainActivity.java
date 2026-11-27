@@ -91,10 +91,12 @@ public class MainActivity extends Activity {
             + "var name=link.download||'download';"
             + "fetch(href).then(function(response){return response.blob();}).then(function(blob){"
             + "var query='?name='+encodeURIComponent(name)+'&type='+encodeURIComponent(blob.type||'');"
+            + "try{AndroidApp.reportInfo('导出已打包：'+blob.size+' 字节，开始保存');}catch(e){}"
             + "return fetch('/__download'+query,{method:'POST',body:blob}).then(function(response){"
             + "if(!response.ok)throw new Error('save failed: '+response.status);"
-            + "});}).catch(function(error){"
-            + "console.warn('download failed',error);});"
+            + "try{AndroidApp.reportInfo('保存请求完成：HTTP '+response.status);}catch(e){}});}).catch(function(error){"
+            + "console.warn('download failed',error);"
+            + "try{AndroidApp.reportInfo('保存失败：'+(error&&error.message||error));}catch(e2){}});"
             + "}catch(error){}},true);})();";
 
     private WebView webView;
@@ -482,6 +484,14 @@ public class MainActivity extends Activity {
                     : (message.length() > 240 ? message.substring(0, 240) : message);
             runOnUiThread(() -> Toast.makeText(MainActivity.this,
                     "页面报错：" + text, Toast.LENGTH_LONG).show());
+        }
+
+        /** 导出流程的分段进度，用于判断卡在「页面打包」还是「保存」阶段。 */
+        @JavascriptInterface
+        public void reportInfo(final String message) {
+            Log.i(TAG, "[page] " + message);
+            runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                    message == null ? "info" : message, Toast.LENGTH_LONG).show());
         }
     }
 

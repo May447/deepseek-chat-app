@@ -78,6 +78,18 @@ APK 里应该能看到 `assets/www/index.html`、`classes.dex`、`resources.arsc
 
 ## 已知限制
 
-- 尚未在真机上验证：麦克风、文件选择、blob 下载落盘、状态栏配色都依赖设备行为，需要实际装一次确认
+- 真机已验证：安装启动、附件上传、状态栏配色跟随主题、固定端口后重启数据保留（realme RMX6699 / Android 16 / WebView 153）
+- **大历史导出会卡死**：导出 ZIP 在页面内组装成一个完整 Blob。实测库里有 349 个会话、231 个附件原件、合计 284 MB 时，WebView 渲染进程内存耗尽，点击后页面直接冻结（连分段 Toast 都弹不出来，证明冻在打包阶段，与原生保存链路无关）。桌面浏览器能扛，手机 WebView 扛不住。
+- 麦克风、语音输入、blob 导出落盘还没逐项验证（部分已测）
 - 键盘顶起依赖 `adjustResize` 的默认行为，个别 OEM ROM 可能表现不同
 - 页面本身需要系统 WebView 达到 chrome 105 以上的能力（`rspack` 的 target 如此设定），老设备需要先升级 WebView
+
+## 待办（下次接着做）
+
+1. 大历史导出改为流式：
+   - `src/services/chat/history/zipWriter.ts`：`Zip` 回调里分块（建议 256 KB）交给页面内的原生 sink，而不是 `chunks.push(new Blob([chunk]))`
+   - 注入脚本：定义 `window.__chatDemoArchiveSink`，把 chunk 转 base64 调 `AndroidApp.archiveChunk(...)`，结束后置 `window.__chatDemoArchiveDone`，让 blob 下载钩子跳过 POST
+   - 原生：`DownloadStore` 增加 `beginArchive / appendChunk / endArchive`，边收边写 MediaStore，memory 峰值只到单块
+   - 验收：同一个 284 MB 库导出成功、页面不冻、文件出现在「下载」目录
+2. 页内 `zipWriter` 改动会让本仓库与上游产生差异，要在 README 顶部注明来源与改动范围。
+
