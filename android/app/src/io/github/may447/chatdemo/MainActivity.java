@@ -71,6 +71,15 @@ public class MainActivity extends Activity {
             + "function syncBars(){try{var color=readBarColor();"
             + "if(color&&color!==lastBar){lastBar=color;AndroidApp.setBars(color);}}catch(e){}}"
             + "syncBars();setInterval(syncBars,1000);"
+            + "window.addEventListener('error',function(event){try{"
+            + "AndroidApp.reportError((event.message||'error')+' @ '"
+            + "+(event.filename||'')+':'+(event.lineno||0));"
+            + "}catch(e){}},false);"
+            + "window.addEventListener('unhandledrejection',function(event){try{"
+            + "var reason=event.reason;"
+            + "var text=(reason&&(reason.stack||reason.message))||String(reason);"
+            + "AndroidApp.reportError('promise: '+text);"
+            + "}catch(e){}},false);"
             + "document.addEventListener('click',function(event){try{"
             + "var node=event.target;"
             + "if(node&&node.nodeType===3)node=node.parentNode;"
@@ -123,6 +132,9 @@ public class MainActivity extends Activity {
                 return;
             }
         }
+
+        // 打开 WebView 远程调试：adb forward 后可在 chrome://inspect 里看页面 console、网络和 JS
+        WebView.setWebContentsDebuggingEnabled(true);
 
         webView = new WebView(this);
         webView.setBackgroundColor(background);
@@ -447,6 +459,8 @@ public class MainActivity extends Activity {
 
     private final class Bridge {
 
+        private int reportedErrors;
+
         @JavascriptInterface
         public void setBars(String color) {
             Integer parsed = parseCssColor(color);
@@ -455,6 +469,19 @@ public class MainActivity extends Activity {
             }
             final int value = parsed;
             runOnUiThread(() -> applySystemBars(value));
+        }
+
+        /** 页面未捕获异常回传：写日志，并在真机上用 Toast 露出来（没有 adb 也能看见）。 */
+        @JavascriptInterface
+        public void reportError(final String message) {
+            Log.e(TAG, "[page] " + message);
+            if (reportedErrors++ >= 5) {
+                return;
+            }
+            final String text = message == null ? "unknown"
+                    : (message.length() > 240 ? message.substring(0, 240) : message);
+            runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                    "页面报错：" + text, Toast.LENGTH_LONG).show());
         }
     }
 
