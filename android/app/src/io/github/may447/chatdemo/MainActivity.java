@@ -474,6 +474,65 @@ public class MainActivity extends Activity {
         return Math.max(min, Math.min(max, value));
     }
 
+    /**
+     * WebView 的 accept 经常是扩展名列表（如 ".jpg,.png,..."），而 Intent#setType 只认 MIME。
+     * 直接塞扩展名会让选择器找不到任何 activity，表现为点了没反应。这里逐项映射成 MIME；
+     * 多个 MIME 时使用通配 MIME 类型加 EXTRA_MIME_TYPES（与 Chrome 自带实现的策略一致）。
+     */
+    private static String applyAcceptTypes(Intent intent, WebChromeClient.FileChooserParams params) {
+        String[] acceptTypes = params == null ? null : params.getAcceptTypes();
+        if (acceptTypes == null || acceptTypes.length == 0) {
+            intent.setType("*/*");
+            return "accept=<none> -> type=*/*";
+        }
+        List<String> mimes = new ArrayList<>();
+        boolean anyType = false;
+        for (String entry : acceptTypes) {
+            if (entry == null) {
+                continue;
+            }
+            for (String token : entry.split(",")) {
+                String candidate = token.trim().toLowerCase(Locale.ROOT);
+                if (candidate.isEmpty()) {
+                    continue;
+                }
+                if (candidate.equals("*/*")) {
+                    anyType = true;
+                    continue;
+                }
+                if (candidate.startsWith(".")) {
+                    String mime = MimeTypeMap.getSingleton()
+                            .getMimeTypeFromExtension(candidate.substring(1));
+                    if (mime != null && !mimes.contains(mime)) {
+                        mimes.add(mime);
+                    }
+                } else if (candidate.contains("/") && !mimes.contains(candidate)) {
+                    mimes.add(candidate);
+                }
+            }
+        }
+
+        StringBuilder raw = new StringBuilder();
+        for (int i = 0; i < acceptTypes.length; i++) {
+            if (i > 0) {
+                raw.append('|');
+            }
+            raw.append(acceptTypes[i]);
+        }
+
+        if (anyType || mimes.isEmpty()) {
+            intent.setType("*/*");
+            return "accept=" + raw + " -> type=*/*";
+        }
+        if (mimes.size() == 1) {
+            intent.setType(mimes.get(0));
+            return "accept=" + raw + " -> type=" + mimes.get(0);
+        }
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
+        return "accept=" + raw + " -> type=*/* with " + mimes.size() + " mime types";
+    }
+
     private final class Bridge {
 
         @JavascriptInterface
@@ -532,25 +591,20 @@ public class MainActivity extends Activity {
 
             Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            String accept = "*/*";
-            if (params != null && params.getAcceptTypes() != null) {
-                for (String candidate : params.getAcceptTypes()) {
-                    if (candidate != null && !candidate.trim().isEmpty()) {
-                        accept = candidate.trim();
-                        break;
-                    }
-                }
-            }
-            intent.setType(accept);
+            String acceptSummary = applyAcceptTypes(intent, params);
             if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
                 intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             }
+            Log.i(TAG, "file chooser: " + acceptSummary);
             try {
                 startActivityForResult(Intent.createChooser(intent, "选择文件"), REQ_PICK_FILE);
                 return true;
             } catch (ActivityNotFoundException e) {
+                Log.e(TAG, "file chooser unavailable", e);
                 pendingFileCallback = null;
                 callback.onReceiveValue(null);
+                Toast.makeText(MainActivity.this, "没有可以打开文件选择器的应用",
+                        Toast.LENGTH_SHORT).show();
                 return false;
             }
         }
