@@ -3,19 +3,14 @@ package io.github.may447.chatdemo;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
-import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
-import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Message;
-import android.provider.MediaStore;
-import android.util.Base64;
 import android.util.Log;
 import android.view.View;
 import android.view.Window;
@@ -33,15 +28,10 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * chat-demo 的 Android 外壳。
@@ -85,29 +75,18 @@ public class MainActivity extends Activity {
             + "event.preventDefault();event.stopPropagation();"
             + "var name=link.download||'download';"
             + "fetch(href).then(function(response){return response.blob();}).then(function(blob){"
-            + "var reader=new FileReader();"
-            + "reader.onload=function(){"
-            + "var data=String(reader.result||'');"
-            + "var comma=data.indexOf(',');"
-            + "if(comma<0)return;"
-            + "AndroidApp.saveDownload(name,blob.type||'',data.slice(comma+1));};"
-            + "reader.readAsDataURL(blob);}).catch(function(error){"
+            + "var query='?name='+encodeURIComponent(name)+'&type='+encodeURIComponent(blob.type||'');"
+            + "return fetch('/__download'+query,{method:'POST',body:blob}).then(function(response){"
+            + "if(!response.ok)throw new Error('save failed: '+response.status);"
+            + "});}).catch(function(error){"
             + "console.warn('download failed',error);});"
             + "}catch(error){}},true);})();";
 
     private WebView webView;
     private AssetServer assetServer;
+    private DownloadStore downloadStore;
     private ValueCallback<Uri[]> pendingFileCallback;
     private PermissionRequest pendingPermission;
-    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "chat-demo-io");
-        thread.setDaemon(true);
-        return thread;
-    });
-
-    private String pendingDownloadName;
-    private String pendingDownloadType;
-    private String pendingDownloadBase64;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -120,7 +99,8 @@ public class MainActivity extends Activity {
         int background = preferredBackgroundColor();
         window.getDecorView().setBackgroundColor(background);
 
-        assetServer = new AssetServer(getAssets(), "www");
+        downloadStore = new DownloadStore(this);
+        assetServer = new AssetServer(getAssets(), "www", downloadStore);
         int port;
         try {
             port = assetServer.start();
@@ -144,6 +124,14 @@ public class MainActivity extends Activity {
         applySystemBars(background);
         webView.loadUrl("http://127.0.0.1:" + port + "/index.html");
         Log.i(TAG, "本地资源服务端口 " + port);
+
+        // API 26–28 直写公共下载目录需要存储权限；API 29+ 走 MediaStore 不需要
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                    REQ_WRITE_STORAGE);
+        }
     }
 
     private void configureWebView() {
@@ -184,7 +172,6 @@ public class MainActivity extends Activity {
             assetServer.stop();
             assetServer = null;
         }
-        ioExecutor.shutdownNow();
         super.onDestroy();
     }
 
@@ -239,14 +226,9 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_WRITE_STORAGE) {
             boolean granted = grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (granted && pendingDownloadBase64 != null) {
-                saveDownloadNow(pendingDownloadName, pendingDownloadType, pendingDownloadBase64);
-            } else {
-                Toast.makeText(this, "没有存储权限，文件未保存", Toast.LENGTH_SHORT).show();
+            if (!granted) {
+                Toast.makeText(this, "没有存储权限，导出文件将无法保存", Toast.LENGTH_SHORT).show();
             }
-            pendingDownloadName = null;
-            pendingDownloadType = null;
-            pendingDownloadBase64 = null;
         }
     }
 
@@ -326,89 +308,6 @@ public class MainActivity extends Activity {
             }
         }
         request.grant(resources.toArray(new String[0]));
-    }
-
-    private void saveDownloadNow(String name, String mimeType, String base64) {
-        final String safeName = sanitizeFileName(name, mimeType);
-        final String type = mimeType == null ? "" : mimeType;
-        final String payload = base64 == null ? "" : base64;
-        ioExecutor.execute(() -> {
-            try {
-                byte[] data = Base64.decode(payload, Base64.DEFAULT);
-                String location = writeToDownloads(safeName, type, data);
-                Log.i(TAG, "已保存下载：" + location);
-                runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                        "已保存到下载目录：" + safeName, Toast.LENGTH_LONG).show());
-            } catch (Throwable t) {
-                Log.e(TAG, "保存下载失败", t);
-                runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                        "保存失败：" + t.getMessage(), Toast.LENGTH_LONG).show());
-            }
-        });
-    }
-
-    private String writeToDownloads(String name, String mimeType, byte[] data) throws IOException {
-        String type = mimeType.isEmpty() ? "application/octet-stream" : mimeType;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Downloads.DISPLAY_NAME, name);
-            values.put(MediaStore.Downloads.MIME_TYPE, type);
-            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-            values.put(MediaStore.Downloads.IS_PENDING, 1);
-            Uri target = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            if (target == null) {
-                throw new IOException("无法创建下载记录");
-            }
-            OutputStream output = getContentResolver().openOutputStream(target);
-            if (output == null) {
-                throw new IOException("无法写入下载目录");
-            }
-            try {
-                output.write(data);
-            } finally {
-                output.close();
-            }
-            ContentValues ready = new ContentValues();
-            ready.put(MediaStore.Downloads.IS_PENDING, 0);
-            getContentResolver().update(target, ready, null, null);
-            return target.toString();
-        }
-        File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-        if (!dir.exists() && !dir.mkdirs()) {
-            throw new IOException("无法创建下载目录");
-        }
-        File file = new File(dir, name);
-        FileOutputStream output = new FileOutputStream(file);
-        try {
-            output.write(data);
-        } finally {
-            output.close();
-        }
-        MediaScannerConnection.scanFile(this, new String[]{file.getAbsolutePath()},
-                new String[]{type}, null);
-        return file.getAbsolutePath();
-    }
-
-    private static String sanitizeFileName(String name, String mimeType) {
-        String base = name == null ? "" : name.trim();
-        base = base.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", "_");
-        while (base.startsWith(".")) {
-            base = base.substring(1);
-        }
-        if (base.isEmpty()) {
-            base = "download";
-        }
-        if (base.length() > 128) {
-            base = base.substring(0, 128);
-        }
-        if (!base.contains(".")) {
-            String extension = MimeTypeMap.getSingleton()
-                    .getExtensionFromMimeType(mimeType == null ? "" : mimeType);
-            if (extension != null && !extension.isEmpty()) {
-                base = base + "." + extension;
-            }
-        }
-        return base;
     }
 
     private static Integer parseCssColor(String raw) {
@@ -543,26 +442,6 @@ public class MainActivity extends Activity {
             }
             final int value = parsed;
             runOnUiThread(() -> applySystemBars(value));
-        }
-
-        @JavascriptInterface
-        public void saveDownload(String fileName, String mimeType, String base64) {
-            final String name = fileName == null ? "download" : fileName;
-            final String type = mimeType == null ? "" : mimeType;
-            final String payload = base64 == null ? "" : base64;
-
-            boolean needsStoragePermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-                    && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    != PackageManager.PERMISSION_GRANTED;
-            if (needsStoragePermission) {
-                pendingDownloadName = name;
-                pendingDownloadType = type;
-                pendingDownloadBase64 = payload;
-                requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
-                        REQ_WRITE_STORAGE);
-                return;
-            }
-            saveDownloadNow(name, type, payload);
         }
     }
 

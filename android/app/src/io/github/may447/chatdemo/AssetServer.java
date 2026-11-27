@@ -4,6 +4,7 @@ import android.content.res.AssetManager;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -60,14 +61,16 @@ final class AssetServer {
 
     private final AssetManager assets;
     private final String assetRoot;
+    private final DownloadStore downloads;
 
     private volatile boolean running;
     private ServerSocket serverSocket;
     private Thread acceptor;
 
-    AssetServer(AssetManager assets, String assetRoot) {
+    AssetServer(AssetManager assets, String assetRoot, DownloadStore downloads) {
         this.assets = assets;
         this.assetRoot = assetRoot;
+        this.downloads = downloads;
     }
 
     /** 在 127.0.0.1 的随机空闲端口上监听，返回实际端口。 */
@@ -133,11 +136,23 @@ final class AssetServer {
             if (requestLine == null || requestLine.isEmpty()) {
                 return;
             }
-            // 读完请求头，避免客户端在服务端关闭连接时收到 RST
+            // 读完请求头，顺便记下 Content-Length（导出上传时按长度读 body，不能读到 EOF）
+            long contentLength = -1;
             while (true) {
                 String header = readLine(in);
                 if (header == null || header.isEmpty()) {
                     break;
+                }
+                int colon = header.indexOf(':');
+                if (colon <= 0) {
+                    continue;
+                }
+                if (header.substring(0, colon).trim().equalsIgnoreCase("Content-Length")) {
+                    try {
+                        contentLength = Long.parseLong(header.substring(colon + 1).trim());
+                    } catch (NumberFormatException ignored) {
+                        contentLength = -1;
+                    }
                 }
             }
 
@@ -148,6 +163,10 @@ final class AssetServer {
             }
             String method = parts[0];
             String target = parts[1];
+            if ("POST".equals(method)) {
+                handleDownload(in, out, target, contentLength);
+                return;
+            }
             boolean headOnly = "HEAD".equals(method);
             if (!"GET".equals(method) && !headOnly) {
                 sendError(out, 405, "Method Not Allowed");
@@ -187,6 +206,133 @@ final class AssetServer {
             } catch (IOException ignored) {
                 // 忽略
             }
+        }
+    }
+
+    /** 页面导出把 zip POST 到 /__download，按 Content-Length 流式写进系统下载目录。 */
+    private void handleDownload(InputStream in, OutputStream out, String target, long contentLength)
+            throws IOException {
+        int queryIndex = target.indexOf('?');
+        String path = queryIndex < 0 ? target : target.substring(0, queryIndex);
+        if (!"/__download".equals(path)) {
+            sendError(out, 404, "Not Found");
+            return;
+        }
+        if (downloads == null) {
+            sendError(out, 500, "Download Not Supported");
+            return;
+        }
+        String query = queryIndex < 0 ? "" : target.substring(queryIndex + 1);
+        String name = queryParam(query, "name");
+        String type = queryParam(query, "type");
+        InputStream body = contentLength >= 0
+                ? new ContentLengthInputStream(in, contentLength) : in;
+        try {
+            String saved = downloads.save(name, type, body);
+            sendJson(out, "{\"ok\":true,\"name\":\"" + escapeJson(saved) + "\"}");
+        } catch (Throwable failure) {
+            Log.w(TAG, "download save failed", failure);
+            sendError(out, 500, "Save Failed");
+        }
+    }
+
+    private static String queryParam(String query, String key) {
+        if (query == null || query.isEmpty()) {
+            return null;
+        }
+        for (String pair : query.split("&")) {
+            int equals = pair.indexOf('=');
+            if (equals <= 0) {
+                continue;
+            }
+            if (!pair.substring(0, equals).equals(key)) {
+                continue;
+            }
+            try {
+                return URLDecoder.decode(pair.substring(equals + 1), "UTF-8");
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String escapeJson(String value) {
+        StringBuilder escaped = new StringBuilder(value.length() + 8);
+        for (int i = 0; i < value.length(); i++) {
+            char current = value.charAt(i);
+            switch (current) {
+                case '"':
+                    escaped.append("\\\"");
+                    break;
+                case '\\':
+                    escaped.append("\\\\");
+                    break;
+                case '\n':
+                    escaped.append("\\n");
+                    break;
+                case '\r':
+                    escaped.append("\\r");
+                    break;
+                case '\t':
+                    escaped.append("\\t");
+                    break;
+                default:
+                    if (current < 0x20) {
+                        escaped.append(String.format(Locale.ROOT, "\\u%04x", (int) current));
+                    } else {
+                        escaped.append(current);
+                    }
+            }
+        }
+        return escaped.toString();
+    }
+
+    private static void sendJson(OutputStream out, String json) throws IOException {
+        byte[] body = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] head = ("HTTP/1.1 200 OK\r\n"
+                + "Content-Type: application/json; charset=utf-8\r\n"
+                + "Content-Length: " + body.length + "\r\n"
+                + "Cache-Control: no-store\r\n"
+                + "Connection: close\r\n"
+                + "\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        out.write(head);
+        out.write(body);
+        out.flush();
+    }
+
+    /** 只读到 Content-Length 指定的字节数，避免读完 body 后继续等连接关闭。 */
+    private static final class ContentLengthInputStream extends FilterInputStream {
+
+        private long remaining;
+
+        ContentLengthInputStream(InputStream in, long length) {
+            super(in);
+            this.remaining = length;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (remaining <= 0) {
+                return -1;
+            }
+            int value = super.read();
+            if (value >= 0) {
+                remaining--;
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (remaining <= 0) {
+                return -1;
+            }
+            int read = super.read(buffer, offset, (int) Math.min(length, remaining));
+            if (read > 0) {
+                remaining -= read;
+            }
+            return read;
         }
     }
 
