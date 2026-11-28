@@ -39,7 +39,24 @@ const entryName = (name: string) => {
 }
 
 /** STORE 流式写入；成品必须能再次导入。 */
-export const writeArchive = async (entries: { name: string; blob: Blob }[]): Promise<Blob> => {
+/**
+ * Android 外壳注入的原生流式落盘钩子。存在时不再把整个 ZIP 拼成一块 Blob，
+ * 而是逐块交给原生写入系统下载目录，避免大历史把 WebView 渲染进程的内存打爆。
+ */
+export type ArchiveSink = {
+  begin: () => void
+  push: (chunk: Uint8Array) => void
+  end: () => void
+  abort?: () => void
+}
+
+const nativeArchiveSink = (): ArchiveSink | undefined =>
+  (globalThis as { __chatDemoArchiveSink?: ArchiveSink }).__chatDemoArchiveSink
+
+export const writeArchive = async (
+  entries: { name: string; blob: Blob }[],
+  onProgress?: (written: number, total: number) => void
+): Promise<Blob | null> => {
   if (entries.length >= ZIP64_COUNT) {
     throw new ArchiveLimitError()
   }
@@ -64,6 +81,7 @@ export const writeArchive = async (entries: { name: string; blob: Blob }[]): Pro
   })
 
   const expectedSize = dataSize + directorySize + 22
+  const sink = nativeArchiveSink()
   const chunks: Blob[] = []
   let size = 0
   let completed = false
@@ -75,9 +93,17 @@ export const writeArchive = async (entries: { name: string; blob: Blob }[]): Pro
     if (size > expectedSize) {
       invalid()
     }
-    chunks.push(new Blob([chunk]))
+    onProgress?.(size, expectedSize)
+    if (sink) {
+      sink.push(chunk)
+    } else {
+      chunks.push(new Blob([chunk]))
+    }
     completed = final
   })
+  if (sink) {
+    sink.begin()
+  }
   try {
     for (const { name, blob } of prepared) {
       const entry = new ZipPassThrough(name)
@@ -110,7 +136,16 @@ export const writeArchive = async (entries: { name: string; blob: Blob }[]): Pro
     if (!completed || size !== expectedSize) {
       invalid()
     }
+    if (sink) {
+      sink.end()
+      return null
+    }
     return new Blob(chunks, { type: 'application/zip' })
+  } catch (error) {
+    if (sink) {
+      sink.abort?.()
+    }
+    throw error
   } finally {
     zip.terminate()
   }

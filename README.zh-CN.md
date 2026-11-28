@@ -1,5 +1,12 @@
 # chat-demo
 
+> **Fork 说明** — 本仓库 fork 自 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)，由 [@May447](https://github.com/May447) 维护。上游代码保持 MIT 协议。Fork 新增与改动：
+>
+> - `android/`：不依赖 Gradle 的 Android WebView 外壳，把静态站点打包成可离线安装的签名 APK；`apk/` 是构建产物。构建说明见 [android/README.md](android/README.md)。
+> - `src/services/chat/history/zipWriter.ts`、`src/services/chat/history/exportArchive.ts`、`src/services/chat/backup.ts`、`src/components/settings/SettingsDialog.tsx`：可选的「原生流式写入」（大历史逐块写盘，不再组装成一块巨型 Blob）与导出进度条。这些钩子在普通浏览器里不生效（没有注入 sink），浏览器行为与上游一致。
+>
+> 以下为上游原始说明。
+
 [English](README.md) | 简体中文
 
 基于 DeepSeek API 的静态聊天示例。无需应用后端，浏览器直接请求配置的 API 服务。

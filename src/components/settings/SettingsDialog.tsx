@@ -569,12 +569,31 @@ const ExportHistory = ({ disabled }: { disabled: boolean }) => {
   const empty = useChatStore((state) => state.sessions.length === 0)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<Status>(null)
+  const [progress, setProgress] = useState<{ written: number; total: number } | null>(null)
+  const lastPercent = useRef(-1)
 
   const onExport = async () => {
     setBusy(true)
     setStatus(null)
+    setProgress(null)
+    lastPercent.current = -1
     try {
-      const { name, blob } = await exportHistory()
+      const { name, blob } = await exportHistory((written, total) => {
+        if (total <= 0) {
+          return
+        }
+        // 每 1% 才更新一次，避免 284 MB 分块写入时触发成百上千次渲染
+        const percent = Math.min(100, Math.floor((written / total) * 100))
+        if (percent === lastPercent.current) {
+          return
+        }
+        lastPercent.current = percent
+        setProgress({ written, total })
+      })
+      // Android 外壳：ZIP 已由原生流式写入系统「下载」目录，不再生成整包 blob
+      if (!blob) {
+        return
+      }
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
@@ -585,25 +604,54 @@ const ExportHistory = ({ disabled }: { disabled: boolean }) => {
       setStatus(errorStatus('historyExportFailed', error))
     } finally {
       setBusy(false)
+      setProgress(null)
     }
   }
 
   return (
     <SettingCell
+      className={progress ? styles.importing : undefined}
       label={t('exportAllLabel')}
       description={t('historyExportDescription')}
       status={status}
       action={
-        <Button
-          variant="outlined"
-          size="m"
-          className={styles.cellButton}
-          disabled={disabled || busy || empty}
-          onClick={() => void onExport()}
-        >
-          <IconDownloadOutline16 />
-          {t('exportAllDownload')}
-        </Button>
+        <>
+          <Button
+            variant="outlined"
+            size="m"
+            className={clsx(styles.cellButton, styles.uploadButton)}
+            disabled={disabled || busy || empty}
+            onClick={() => void onExport()}
+          >
+            {busy ? (
+              <IconLoadingOutline16 />
+            ) : (
+              <>
+                <IconDownloadOutline16 />
+                {t('exportAllDownload')}
+              </>
+            )}
+          </Button>
+          {progress && (
+            <div className={styles.importProgress}>
+              <div
+                className={styles.importTrack}
+                role="progressbar"
+                aria-label={t('exportAllLabel')}
+                aria-valuemin={0}
+                aria-valuemax={progress.total}
+                aria-valuenow={progress.written}
+              >
+                <span
+                  style={{
+                    width: `${progress.total ? (progress.written / progress.total) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+              <span>{Math.min(100, Math.round((progress.written / progress.total) * 100))}%</span>
+            </div>
+          )}
+        </>
       }
     />
   )

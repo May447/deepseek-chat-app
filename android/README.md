@@ -1,5 +1,7 @@
 # Android 打包
 
+> 本目录是 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo) fork 的扩展部分，上游代码为 MIT 协议。
+
 把 chat-demo 的静态产物装进一个 Android WebView 外壳，生成可以直接安装的 APK。
 
 - 预构建产物：`apk/chat-demo-<version>.apk`（同目录附 `.sha256`）

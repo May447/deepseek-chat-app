@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.util.Base64;
 import android.util.Log;
 import android.view.View;
 import android.view.Window;
@@ -80,6 +81,26 @@ public class MainActivity extends Activity {
             + "var text=(reason&&(reason.stack||reason.message))||String(reason);"
             + "AndroidApp.reportError('promise: '+text);"
             + "}catch(e){}},false);"
+            + "window.__chatDemoArchiveSink=(function(){"
+            + "var buf=[],bufLen=0,LIMIT=262144;"
+            + "function flush(){if(bufLen===0)return;"
+            + "var bytes=new Uint8Array(bufLen),offset=0;"
+            + "for(var i=0;i<buf.length;i++){bytes.set(buf[i],offset);offset+=buf[i].length;}"
+            + "buf=[];bufLen=0;"
+            + "var binary='',PIECE=8192;"
+            + "for(var j=0;j<bytes.length;j+=PIECE){"
+            + "binary+=String.fromCharCode.apply(null,bytes.subarray(j,j+PIECE));}"
+            + "AndroidApp.archiveChunk(btoa(binary));}"
+            + "return{"
+            + "begin:function(){var d=new Date();"
+            + "var name='deepseek_data-'+d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)"
+            + "+'-'+('0'+d.getDate()).slice(-2)+'.zip';"
+            + "AndroidApp.archiveBegin(name);},"
+            + "push:function(chunk){buf.push(chunk);bufLen+=chunk.length;"
+            + "if(bufLen>=LIMIT)flush();},"
+            + "end:function(){flush();AndroidApp.archiveEnd();},"
+            + "abort:function(){try{AndroidApp.archiveAbort();}catch(e){}}"
+            + "};})();"
             + "document.addEventListener('click',function(event){try{"
             + "var node=event.target;"
             + "if(node&&node.nodeType===3)node=node.parentNode;"
@@ -492,6 +513,45 @@ public class MainActivity extends Activity {
             Log.i(TAG, "[page] " + message);
             runOnUiThread(() -> Toast.makeText(MainActivity.this,
                     message == null ? "info" : message, Toast.LENGTH_LONG).show());
+        }
+
+        // ===== 流式导出：页面把 ZIP 分块（base64）交过来，这里边收边写 =====
+
+        @JavascriptInterface
+        public void archiveBegin(String name) {
+            try {
+                downloadStore.beginArchive(name, "application/zip");
+            } catch (Throwable failure) {
+                Log.e(TAG, "archive begin failed", failure);
+                throw new RuntimeException("archive begin failed", failure);
+            }
+        }
+
+        @JavascriptInterface
+        public void archiveChunk(String base64) {
+            try {
+                downloadStore.appendArchiveChunk(Base64.decode(base64, Base64.DEFAULT));
+            } catch (Throwable failure) {
+                Log.e(TAG, "archive chunk failed", failure);
+                downloadStore.abortArchive();
+                throw new RuntimeException("archive chunk failed", failure);
+            }
+        }
+
+        @JavascriptInterface
+        public void archiveEnd() {
+            try {
+                downloadStore.endArchive();
+            } catch (Throwable failure) {
+                Log.e(TAG, "archive end failed", failure);
+                downloadStore.abortArchive();
+                throw new RuntimeException("archive end failed", failure);
+            }
+        }
+
+        @JavascriptInterface
+        public void archiveAbort() {
+            downloadStore.abortArchive();
         }
     }
 

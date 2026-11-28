@@ -1,5 +1,12 @@
 # chat-demo
 
+> **Fork notice** — this repository is a fork of [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo), maintained by [@May447](https://github.com/May447). The upstream code stays under the MIT license. Fork-only changes:
+>
+> - `android/` — a Gradle-free Android WebView shell that packages the static site into a signed, offline-installable APK; `apk/` holds the prebuilt output. See [android/README.md](android/README.md).
+> - `src/services/chat/history/zipWriter.ts`, `src/services/chat/history/exportArchive.ts`, `src/services/chat/backup.ts`, `src/components/settings/SettingsDialog.tsx` — an optional native streaming sink (large exports are written chunk by chunk instead of being assembled into one giant Blob) and an export progress bar. These hooks stay inert in a normal browser, so upstream behaviour is unchanged there.
+>
+> The upstream description follows.
+
 English | [简体中文](README.zh-CN.md)
 
 A static chat demo powered by the DeepSeek API. No application backend is required: the browser connects directly to the configured API service.
